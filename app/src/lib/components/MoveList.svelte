@@ -157,8 +157,8 @@
 <style>
   .move-list {
     background: var(--surface, #1a1a2e);
-    border-radius: 8px;
-    padding: 6px;
+    border-radius: 12px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -177,7 +177,7 @@
   }
 
   .board-label {
-    font-size: 0.75rem;
+    font-size: 0.95rem;
     color: var(--text-muted);
     font-weight: 600;
   }
@@ -194,11 +194,30 @@
   }
 
   .moves-scroll {
-    max-height: 200px;
+    height: 300px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 1px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface-2, #2a2a4a) transparent;
+  }
+
+  .moves-scroll::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .moves-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .moves-scroll::-webkit-scrollbar-thumb {
+    background: var(--surface-2, #2a2a4a);
+    border-radius: 3px;
+  }
+
+  .moves-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted, #888);
   }
 
   .move-row {
@@ -210,17 +229,17 @@
 
   .move-num {
     color: var(--text-muted);
-    width: 22px;
-    font-size: 0.7rem;
+    width: 24px;
+    font-size: 0.8rem;
     text-align: right;
     flex-shrink: 0;
   }
 
   .move-san {
     font-weight: 600;
-    font-size: 0.75rem;
+    font-size: 0.85rem;
     flex: 1;
-    padding: 1px 3px;
+    padding: 2px 4px;
     border: none;
     border-radius: 3px;
     background: transparent;
@@ -254,7 +273,7 @@
 
   /* Compact mode for partner board */
   .move-list.compact .moves-scroll {
-    max-height: 120px;
+    height: 120px;
   }
 
   .move-list.compact .move-san {

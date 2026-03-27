@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { Chessground } from 'chessground';
+  import { read as fenRead } from 'chessground/fen';
   import type { Api } from 'chessground/dist/api.js';
   import type { Config } from 'chessground/dist/config.js';
-  import type { Key, Color as CgColor, Dests, Role, Drop } from 'chessground/dist/types.js';
+  import type { Key, Color as CgColor, Dests, Role, Drop, Piece, PiecesDiff } from 'chessground/dist/types.js';
   import { PieceType } from 'bughouse-core';
   import { getPieceImage } from '$lib/game/piece-images.js';
 
@@ -25,17 +26,15 @@
   let boardEl: HTMLElement;
   let cg: Api | undefined;
 
-  // Track the last FEN piece-placement we synced from the server, and whether
-  // the user has a move in flight (sent to server, not yet confirmed).
-  // This prevents snap-back when a partner-board update arrives carrying a
-  // stale FEN for our board between the local move and server confirmation.
-  let lastSyncedPieces = '';
-  let moveInFlight = false;
-  // Bridges the 1ms gap between chessground's drag-end (which moves the piece
-  // in state.pieces) and the delayed `after` callback (which sets moveInFlight).
-  // Without this, a WebSocket message arriving in that window would apply a
-  // stale FEN and snap the piece back to its origin.
-  let pendingLocalMove = false;
+  // FEN piece-placement from the last full cg.set({ fen }) call.
+  let lastAppliedPieces = '';
+
+  // When a local move/drop is in flight (CG has applied it but the server
+  // hasn't confirmed yet), this holds the FEN pieces from BEFORE the local
+  // move. Used to skip stale server echoes that still carry the old FEN.
+  let moveInFlightFromPieces: string | null = null;
+
+
 
   onMount(() => {
     const config: Config = {
@@ -52,12 +51,10 @@
         showDests: true,
         events: {
           after(orig: Key, dest: Key) {
-            pendingLocalMove = false;
-            if (onmove?.(orig, dest)) moveInFlight = true;
+            onmove?.(orig, dest);
           },
           afterNewPiece(role: Role, key: Key) {
-            pendingLocalMove = false;
-            if (ondrop?.(role, key)) moveInFlight = true;
+            ondrop?.(role, key);
           },
         },
       },
@@ -67,8 +64,7 @@
         castle: true,
         events: {
           unset() {
-            // Force redraw when premove is cancelled so highlights clear immediately
-            requestAnimationFrame(() => cg?.redrawAll());
+            requestAnimationFrame(() => cg?.state.dom.redraw());
           },
         },
       },
@@ -80,16 +76,70 @@
 
     cg = Chessground(boardEl, config);
 
-    // After any pointer-up on the board:
-    // 1. Detect if a move just happened (CG FEN differs from server FEN) and
-    //    set pendingLocalMove to bridge the gap until the `after` callback fires.
-    // 2. Flush any deferred FEN update from a drag that just ended.
+    // Pointer-up on the board fires BEFORE chessground's document-level
+    // drag.end(). We use this to:
+    // 1. Detect whether a drag resulted in a real move (for moveInFlight)
+    // 2. Preserve premoves/predrops across click-select interactions
+    //    (drag.end unconditionally calls unsetPremove/unsetPredrop)
     function onBoardPointerUp() {
-      if (cg && cg.getFen() !== lastSyncedPieces) {
-        pendingLocalMove = true;
+      if (!cg) return;
+      const cur = cg.state.draggable.current;
+      if (!cur) return;
+
+      const preDragFen = cg.getFen();
+      // Save premove/predrop before drag.end clears them
+      const savedPremove = cg.state.premovable.current
+        ? [...cg.state.premovable.current] as [Key, Key]
+        : null;
+      const savedPredrop = cg.state.predroppable.current
+        ? { ...cg.state.predroppable.current }
+        : null;
+
+      if (cur.newPiece) {
+        // Reserve drag: drag.end → dropNewPiece → afterNewPiece(1ms).
+        // Wait for all of that to settle before checking.
+        setTimeout(() => {
+          if (!cg) return;
+          if (cg.getFen() !== preDragFen) {
+            moveInFlightFromPieces = preDragFen;
+          } else {
+            restorePremoves(savedPremove, savedPredrop);
+          }
+        }, 3);
+      } else {
+        // Regular drag: drag.end → userMove synchronously.
+        // setTimeout(0) runs after drag.end completes.
+        setTimeout(() => {
+          if (!cg) return;
+          if (cg.getFen() !== preDragFen) {
+            moveInFlightFromPieces = preDragFen;
+          } else {
+            restorePremoves(savedPremove, savedPredrop);
+          }
+        }, 0);
       }
-      if (hasPendingSync) setTimeout(() => applyBoardState(), 0);
     }
+
+    /** Restore premove/predrop if drag.end cleared them without making a move.
+     *  Only restores if the user didn't set any new premove or predrop — if
+     *  either was set, the user's action was intentional (e.g. replacing a
+     *  premove with a predrop) and we must not undo it. */
+    function restorePremoves(
+      savedPremove: [Key, Key] | null,
+      savedPredrop: { role: Role; key: Key } | null,
+    ) {
+      if (!cg) return;
+      // If the user set any new premove/predrop, don't interfere
+      if (cg.state.premovable.current || cg.state.predroppable.current) return;
+      if (savedPremove) {
+        cg.state.premovable.current = savedPremove;
+        cg.state.dom.redraw();
+      } else if (savedPredrop) {
+        cg.state.predroppable.current = savedPredrop;
+        cg.state.dom.redraw();
+      }
+    }
+
     boardEl.addEventListener('mouseup', onBoardPointerUp);
     boardEl.addEventListener('touchend', onBoardPointerUp);
   });
@@ -98,9 +148,9 @@
     cg?.destroy();
   });
 
-  /** Shared helper: update everything except piece positions */
-  function syncNonFen() {
-    cg?.set({
+  /** Shared config object for metadata-only updates (no fen/pieces). */
+  function metadataConfig() {
+    return {
       orientation,
       turnColor,
       check,
@@ -111,74 +161,118 @@
         color: viewOnly ? undefined : orientation,
         dests,
       },
-    });
+    } as const;
   }
 
-  /** Try to execute a stored premove or predrop after the board has been updated. */
+  /** Compute a PiecesDiff between current board state and a new FEN.
+   *  Skips 'a0' (the virtual square for reserve drag pieces) so the
+   *  dragged piece survives the update. */
+  function computePiecesDiff(current: Map<Key, Piece>, newFen: string): PiecesDiff {
+    const target = fenRead(newFen === 'start' ? 'start' : newFen);
+    const diff: PiecesDiff = new Map();
+    for (const [k] of current) {
+      if (k === 'a0' as Key) continue;
+      if (!target.has(k)) diff.set(k, undefined);
+    }
+    for (const [k, p] of target) {
+      const cur = current.get(k);
+      if (!cur || cur.role !== p.role || cur.color !== p.color) diff.set(k, p);
+    }
+    return diff;
+  }
+
+  /** Try to execute a stored premove or predrop after the board has been
+   *  updated. If execution succeeds and changes pieces, mark the pre-execution
+   *  FEN as in-flight so subsequent server echoes are blocked. */
   function tryPlayPremove() {
     if (!cg || viewOnly) return;
+    // Defensive: only attempt premove execution when it's our turn.
+    // playPremove()/playPredrop() call unsetPremove/unsetPredrop unconditionally
+    // BEFORE checking canMove — so calling them at the wrong time destroys the
+    // stored premove for nothing.
+    if (cg.state.turnColor !== orientation) return;
     if (cg.state.premovable.current) {
-      cg.playPremove();
+      const pre = cg.getFen();
+      if (cg.playPremove() && cg.getFen() !== pre) {
+        moveInFlightFromPieces = pre;
+      }
     } else if (cg.state.predroppable.current) {
-      cg.playPredrop(validateDrop ?? (() => true));
+      const pre = cg.getFen();
+      if (cg.playPredrop(validateDrop ?? (() => true)) && cg.getFen() !== pre) {
+        moveInFlightFromPieces = pre;
+      }
     }
   }
 
-  /** Update the board when props change.
-   *  - While a local move is in flight, skip stale FEN updates to prevent snap-back.
-   *  - During a reserve drop (newPiece drag), defer the update until the drop completes
-   *    so the drag isn't cancelled mid-flight. Regular piece holds (premove setup) are
-   *    NOT deferred — the board should always reflect the latest state. */
-  let hasPendingSync = false;
-
+  /** Main sync function — called when stateVersion changes.
+   *
+   *  Three gates control how the update is applied:
+   *
+   *  Gate 1 (move in flight): If a local move has been applied but
+   *    the server is still echoing the pre-move FEN, skip the update.
+   *    Checked FIRST so partner-board updates don't undo a premove.
+   *
+   *  Gate 2 (active drag): Update pieces in-place so the held piece
+   *    stays in the player's hand. Reserve drags preserve the 'a0'
+   *    virtual piece; regular drags avoid replacing the pieces Map.
+   *
+   *  Gate 3 (no-op): If the incoming FEN pieces match what's already
+   *    applied, just sync metadata (dests, turn, check, etc.). */
   function applyBoardState() {
     if (!cg) return;
-    hasPendingSync = false;
 
     const incomingPieces = fen === 'start' ? 'start' : fen.split(' ')[0];
 
-    if (pendingLocalMove || moveInFlight) {
-      if (incomingPieces !== lastSyncedPieces) {
-        pendingLocalMove = false;
-        moveInFlight = false;
-      } else {
-        syncNonFen();
-        return;
-      }
+    // Gate 1: Move in flight — skip stale server echoes.
+    // Checked before the drag gate so a locally-played premove isn't
+    // undone by a partner-board update that still carries the old FEN.
+    if (moveInFlightFromPieces !== null && incomingPieces === moveInFlightFromPieces) {
+      cg.set(metadataConfig());
+      return;
     }
+    moveInFlightFromPieces = null;
 
-    lastSyncedPieces = incomingPieces;
-
-    // During any active drag (regular or reserve), defer FEN/piece updates
-    // so the held piece stays in the player's hand. Only update dests/turn
-    // so the eventual move validates against current game state.
-    if (cg.state.draggable.current) {
-      hasPendingSync = true;
-      syncNonFen();
+    // Gate 2: Active drag — update pieces in-place so the held piece
+    // stays in the player's hand. For reserve drags this preserves the
+    // virtual 'a0' square; for regular drags it avoids replacing the
+    // pieces Map which can cancel the drag in practice.
+    const drag = cg.state.draggable.current;
+    if (drag) {
+      const piecesChanged = incomingPieces !== lastAppliedPieces;
+      const diff = computePiecesDiff(cg.state.pieces, fen);
+      for (const [k, p] of diff) {
+        if (p) cg.state.pieces.set(k, p);
+        else cg.state.pieces.delete(k);
+      }
+      cg.set(metadataConfig());
+      lastAppliedPieces = incomingPieces;
+      if (piecesChanged) tryPlayPremove();
       return;
     }
 
+    // Gate 3: No-op — pieces unchanged, sync metadata only
+    if (incomingPieces === lastAppliedPieces) {
+      cg.set(metadataConfig());
+      return;
+    }
+
+    // Full update: replace pieces and sync everything.
+    // Animation is disabled so pieces snap to new positions instantly.
+    lastAppliedPieces = incomingPieces;
     cg.set({
       fen,
-      orientation,
-      turnColor,
-      check,
-      lastMove,
-      viewOnly,
+      ...metadataConfig(),
       animation: { enabled: false },
-      movable: {
-        free: false,
-        color: viewOnly ? undefined : orientation,
-        dests,
-      },
     });
     requestAnimationFrame(() => cg?.set({ animation: { enabled: true, duration: 150 } }));
     tryPlayPremove();
   }
 
+  // Only trigger on stateVersion changes. untrack() prevents fen, dests,
+  // turnColor, etc. from becoming reactive dependencies of this effect.
   $effect(() => {
     void stateVersion;
-    applyBoardState();
+    untrack(() => applyBoardState());
   });
 
   /** Compute the CSS position for a promoted-piece marker on a given square */
@@ -201,6 +295,15 @@
   export function cancelPremoves(): void {
     cg?.cancelPremove();
     cg?.cancelPredrop();
+  }
+
+  /** Force the board to re-sync with the server FEN on next effect.
+   *  Used after local actions that leave CG in a diverged state
+   *  (cancelled promotion, rejected drop) where stateVersion++ alone
+   *  would be blocked by the snap-back guard. */
+  export function forceSync(): void {
+    moveInFlightFromPieces = null;
+    lastAppliedPieces = '';
   }
 </script>
 

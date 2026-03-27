@@ -130,6 +130,7 @@
         class="btn btn-link"
         onclick={() => { showRules = !showRules; showImport = false; showCreate = false; showJoin = false; }}
       >Rules</button>
+      <a class="btn btn-link" href="/analysis?sample">Sample Game</a>
     </div>
 
     {#if showImport}

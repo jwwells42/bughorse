@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { browser } from '$app/environment';
+  import { page } from '$app/state';
   import BoardPanel from '$lib/components/BoardPanel.svelte';
   import {
     createGame, makeMove,
@@ -48,10 +49,20 @@
   let data = $state<AnalysisData | null>(null);
   let moveIndex = $state(0); // index into positions array
   let positions = $state<Position[]>([]);
+  let flipped = $state(false);
 
-  onMount(() => {
+  let orientationA = $derived(flipped ? 'black' as const : 'white' as const);
+  let orientationB = $derived(flipped ? 'white' as const : 'black' as const);
+
+  onMount(async () => {
     if (!browser) { loaded = true; return; }
-    const raw = sessionStorage.getItem('analysisData');
+    let raw = sessionStorage.getItem('analysisData');
+    if (!raw && page.url.searchParams.has('sample')) {
+      const { importBPGN } = await import('bughouse-core');
+      const { SAMPLE_BPGN } = await import('$lib/game/sample-game.js');
+      const result = importBPGN(SAMPLE_BPGN);
+      if (!('error' in result)) raw = JSON.stringify(result);
+    }
     if (!raw) { loaded = true; return; }
     const parsed = JSON.parse(raw) as AnalysisData;
     data = parsed;
@@ -81,7 +92,7 @@
     }
 
     positions = positionList;
-    moveIndex = positionList.length - 1;
+    moveIndex = page.url.searchParams.has('sample') ? 0 : positionList.length - 1;
     loaded = true;
   });
 
@@ -173,8 +184,9 @@
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'ArrowLeft') { goTo(moveIndex - 1); e.preventDefault(); }
     else if (e.key === 'ArrowRight') { goTo(moveIndex + 1); e.preventDefault(); }
-    else if (e.key === 'Home') { goTo(0); e.preventDefault(); }
-    else if (e.key === 'End') { goTo(positions.length - 1); e.preventDefault(); }
+    else if (e.key === 'ArrowUp' || e.key === 'Home') { goTo(0); e.preventDefault(); }
+    else if (e.key === 'ArrowDown' || e.key === 'End') { goTo(positions.length - 1); e.preventDefault(); }
+    else if (e.key === 'f') { flipped = !flipped; }
   }
 </script>
 
@@ -188,7 +200,10 @@
   </main>
 {:else}
   <main class="analysis">
-    <h1>Analysis</h1>
+    <div class="analysis-header">
+      <a href="/" class="btn btn-back">&larr; Lobby</a>
+      <h1>Analysis</h1>
+    </div>
     {#if data.result}
       <p class="result">
         {data.result.winner === 'team1' ? 'Team 1' : 'Team 2'} wins
@@ -196,47 +211,53 @@
       </p>
     {/if}
 
+    <div class="team-labels">
+      <span class="team-label">{flipped ? 'Team 1' : 'Team 2'}: {flipped ? `${data.players.whiteA} + ${data.players.blackB}` : `${data.players.blackA} + ${data.players.whiteB}`}</span>
+    </div>
+
     <div class="analysis-layout">
       <div class="boards-section">
         <div class="boards-container">
           <div class="board-side">
             <BoardPanel
               fen={pos.fenA}
-              orientation="white"
+              orientation={orientationA}
               turnColor="white"
               dests={EMPTY_DESTS}
               viewOnly={true}
               lastMove={pos.lastMoveA}
-              topReserve={pos.reserveAB}
-              bottomReserve={pos.reserveAW}
-              topColor="black"
-              bottomColor="white"
-              topPlayer={data.players.blackA}
-              bottomPlayer={data.players.whiteA}
-              topClockMs={pos.clocks[Seat.BlackA]}
-              bottomClockMs={pos.clocks[Seat.WhiteA]}
+              topReserve={orientationA === 'white' ? pos.reserveAB : pos.reserveAW}
+              bottomReserve={orientationA === 'white' ? pos.reserveAW : pos.reserveAB}
+              topColor={orientationA === 'white' ? 'black' : 'white'}
+              bottomColor={orientationA === 'white' ? 'white' : 'black'}
+              topPlayer={orientationA === 'white' ? data.players.blackA : data.players.whiteA}
+              bottomPlayer={orientationA === 'white' ? data.players.whiteA : data.players.blackA}
+              topClockMs={orientationA === 'white' ? pos.clocks[Seat.BlackA] : pos.clocks[Seat.WhiteA]}
+              bottomClockMs={orientationA === 'white' ? pos.clocks[Seat.WhiteA] : pos.clocks[Seat.BlackA]}
               topClockRunning={false}
               bottomClockRunning={false}
+              stateVersion={moveIndex}
             />
           </div>
           <div class="board-side">
             <BoardPanel
               fen={pos.fenB}
-              orientation="white"
+              orientation={orientationB}
               turnColor="white"
               dests={EMPTY_DESTS}
               viewOnly={true}
               lastMove={pos.lastMoveB}
-              topReserve={pos.reserveBB}
-              bottomReserve={pos.reserveBW}
-              topColor="black"
-              bottomColor="white"
-              topPlayer={data.players.blackB}
-              bottomPlayer={data.players.whiteB}
-              topClockMs={pos.clocks[Seat.BlackB]}
-              bottomClockMs={pos.clocks[Seat.WhiteB]}
+              topReserve={orientationB === 'black' ? pos.reserveBW : pos.reserveBB}
+              bottomReserve={orientationB === 'black' ? pos.reserveBB : pos.reserveBW}
+              topColor={orientationB === 'black' ? 'white' : 'black'}
+              bottomColor={orientationB === 'black' ? 'black' : 'white'}
+              topPlayer={orientationB === 'black' ? data.players.whiteB : data.players.blackB}
+              bottomPlayer={orientationB === 'black' ? data.players.blackB : data.players.whiteB}
+              topClockMs={orientationB === 'black' ? pos.clocks[Seat.WhiteB] : pos.clocks[Seat.BlackB]}
+              bottomClockMs={orientationB === 'black' ? pos.clocks[Seat.BlackB] : pos.clocks[Seat.WhiteB]}
               topClockRunning={false}
               bottomClockRunning={false}
+              stateVersion={moveIndex}
             />
           </div>
         </div>
@@ -247,6 +268,7 @@
           <span class="move-counter">{moveIndex} / {positions.length - 1}</span>
           <button class="nav-btn" onclick={() => goTo(moveIndex + 1)} disabled={moveIndex >= positions.length - 1}>&gt;</button>
           <button class="nav-btn" onclick={() => goTo(positions.length - 1)} disabled={moveIndex >= positions.length - 1}>&gt;|</button>
+          <button class="nav-btn flip-btn" onclick={() => flipped = !flipped} title="Flip boards (F)">&#x21C5;</button>
         </div>
       </div>
 
@@ -305,6 +327,10 @@
         </div>
       </div>
     </div>
+
+    <div class="team-labels">
+      <span class="team-label">{flipped ? 'Team 2' : 'Team 1'}: {flipped ? `${data.players.blackA} + ${data.players.whiteB}` : `${data.players.whiteA} + ${data.players.blackB}`}</span>
+    </div>
   </main>
 {/if}
 
@@ -346,10 +372,43 @@
     min-width: 0;
   }
 
+  .team-labels {
+    text-align: center;
+    padding: 4px 0;
+  }
+
+  .team-label {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+  }
+
+  .analysis-header {
+    position: relative;
+    margin-bottom: 8px;
+  }
+
+  .btn-back {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 0.85rem;
+    padding: 4px 8px;
+    border-radius: 6px;
+    transition: background 0.15s;
+  }
+
+  .btn-back:hover {
+    background: var(--surface-2, #2a2a4a);
+    color: var(--text, #eee);
+  }
+
   h1 {
     text-align: center;
     font-size: 1.5rem;
-    margin-bottom: 8px;
+    margin: 0;
   }
 
   .result {
@@ -421,18 +480,37 @@
   }
 
   .moves-scroll {
-    max-height: 300px;
+    height: 300px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 1px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--surface-2, #2a2a4a) transparent;
+  }
+
+  .moves-scroll::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .moves-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .moves-scroll::-webkit-scrollbar-thumb {
+    background: var(--surface-2, #2a2a4a);
+    border-radius: 3px;
+  }
+
+  .moves-scroll::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted, #888);
   }
 
   .move-row {
     display: flex;
     align-items: center;
     gap: 2px;
-    padding: 1px 2px;
+    padding: 0 2px;
   }
 
   .move-num {
@@ -455,6 +533,7 @@
     cursor: pointer;
     text-align: left;
     transition: background 0.1s;
+    line-height: 1.4;
   }
 
   .move-san:hover {

@@ -70,6 +70,11 @@
     boardComponent?.cancelPremoves();
   }
 
+  /** Force board to re-sync with the server FEN */
+  export function forceSync(): void {
+    boardComponent?.forceSync();
+  }
+
   /** Drag a piece from reserve onto the chessground board */
   function handleReserveDrag(pieceType: PieceType, event: Event) {
     const cg = boardComponent.getApi();

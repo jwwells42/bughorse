@@ -281,11 +281,15 @@ export function importBPGN(bpgn: string): ImportedGame | { error: string } {
   let pastHeaders = false;
 
   for (const line of bpgn.split('\n')) {
-    const headerMatch = line.match(/^\[(\w+)\s+"(.*)"\]$/);
-    if (headerMatch) {
+    // Match all [Key "Value"] pairs on a line (FICS puts multiple per line)
+    const headerRegex = /\[(\w+)\s+"([^"]*)"\]/g;
+    let headerMatch;
+    let foundHeader = false;
+    while ((headerMatch = headerRegex.exec(line)) !== null) {
       headers[headerMatch[1]] = headerMatch[2];
-      continue;
+      foundHeader = true;
     }
+    if (foundHeader) continue;
     if (line.trim() === '' && !pastHeaders) {
       pastHeaders = true;
       continue;
@@ -302,19 +306,28 @@ export function importBPGN(bpgn: string): ImportedGame | { error: string } {
 
   let result: GameResult | null = null;
   const resultStr = headers['Result'];
-  const termination = headers['Termination'] || 'unknown';
+  // Try [Termination] header, then inline comment like {player checkmated}
+  let termination = headers['Termination'];
+  if (!termination) {
+    const inlineComment = moveText.match(/\{([^}]*(?:checkmated|resigned|forfeits|aborted)[^}]*)\}/i);
+    termination = inlineComment ? inlineComment[1].trim() : 'unknown';
+  }
   if (resultStr === '1-0') result = { winner: 'team1', reason: termination };
   else if (resultStr === '0-1') result = { winner: 'team2', reason: termination };
 
-  // Parse move tokens: "1A. e4 {300}" or "1A... Nf6 {299}"
-  const moveRegex = /(\d+)([AB])(\.{1,3})\s+(\S+)\s+\{(\d+)\}/g;
+  // Parse move tokens in two formats:
+  //   Our export:  "1A. e4 {300}" (white) / "1A... Nf6 {299}" (black)
+  //   FICS style:  "1A. e4 {300}" (white) / "1a. Nf6 {299}" (black, lowercase = black)
+  const moveRegex = /(\d+)([ABab])(\.{1,3})\s+(\S+)\s+\{(\d+)\}/g;
   const tokens: { boardId: BoardId; isWhite: boolean; san: string; clockMs: number }[] = [];
 
   let match;
   while ((match = moveRegex.exec(moveText)) !== null) {
+    const boardChar = match[2];
+    const isUpperCase = boardChar === 'A' || boardChar === 'B';
     tokens.push({
-      boardId: match[2] === 'A' ? BoardId.A : BoardId.B,
-      isWhite: match[3] === '.',
+      boardId: boardChar.toUpperCase() === 'A' ? BoardId.A : BoardId.B,
+      isWhite: isUpperCase && match[3] === '.',
       san: match[4],
       clockMs: parseInt(match[5]) * 1000,
     });

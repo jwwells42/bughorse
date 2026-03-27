@@ -22,6 +22,10 @@
   padding: 0;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html, body {
   background: var(--bg);
   color: var(--text);
@@ -30,25 +34,11 @@ html, body {
 }
 
 body {
-  background-image: url('/horses.jpg');
+  background: linear-gradient(rgba(26, 26, 46, 0.82), rgba(26, 26, 46, 0.82)), url('/horses.jpg');
   background-size: cover;
   background-position: center;
   background-attachment: fixed;
   background-repeat: no-repeat;
-}
-
-body::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background: rgba(26, 26, 46, 0.82);
-  z-index: 0;
-  pointer-events: none;
-}
-
-body > * {
-  position: relative;
-  z-index: 1;
 }
 
 a {

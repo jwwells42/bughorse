@@ -53,6 +53,8 @@
   let connected = $state(false);
   let reconnecting = $state(false);
   let bpgnData = $state('');
+  let analysisReady = $state(false);
+  let analysisRequested = $state(false);
   let stateVersion = $state(0);
   let pendingPromotion = $state<{ boardId: 'A' | 'B'; orig: Key; dest: Key } | null>(null);
   let boardPanelA = $state<BoardPanel>();
@@ -287,7 +289,10 @@
   }
 
   function cancelPromotion() {
+    const boardId = pendingPromotion?.boardId;
     pendingPromotion = null;
+    if (boardId === 'A') boardPanelA?.forceSync();
+    else if (boardId === 'B') boardPanelB?.forceSync();
     stateVersion++;
   }
 
@@ -305,6 +310,8 @@
       const legalSquares = computeDropDests(board, reserve, pieceType);
       if (!legalSquares.includes(key)) {
         // Illegal drop — force board to re-sync and remove the phantom piece
+        if (boardId === 'A') boardPanelA?.forceSync();
+        else boardPanelB?.forceSync();
         stateVersion++;
         return false;
       }
@@ -340,6 +347,15 @@
 
   function backToLobby() {
     send({ type: 'back_to_lobby' });
+  }
+
+  function openAnalysis() {
+    if (analysisReady) {
+      window.open('/analysis', '_blank');
+    } else {
+      analysisRequested = true;
+      send({ type: 'get_analysis' });
+    }
   }
 
   function requestBPGN() {
@@ -429,6 +445,8 @@
           roomState = msg.state;
           waybackIndexA = null;
           waybackIndexB = null;
+          analysisReady = false;
+          analysisRequested = false;
           playGameStart();
           break;
 
@@ -466,6 +484,8 @@
           boardPanelA?.cancelPremoves();
           boardPanelB?.cancelPremoves();
           playGameEnd();
+          // Eagerly fetch analysis data so the link works immediately
+          send({ type: 'get_analysis' });
           break;
 
         case 'bpgn':
@@ -475,7 +495,12 @@
 
         case 'analysis_data':
           sessionStorage.setItem('analysisData', JSON.stringify(msg));
-          window.open('/analysis', '_blank');
+          analysisReady = true;
+          // If user already clicked the button, open now
+          if (analysisRequested) {
+            analysisRequested = false;
+            window.open('/analysis', '_blank');
+          }
           break;
 
         case 'error':
@@ -588,9 +613,6 @@
       <p class="time-control">
         {roomState.timeControl.initialMs / 60000}+{roomState.timeControl.incrementMs / 1000}
       </p>
-      {#if error}
-        <p class="error">{error}</p>
-      {/if}
     </header>
 
     {#if !roomState.gameState}
@@ -692,24 +714,6 @@
     {:else}
       <!-- Game view -->
       <div class="game-view" class:game-over={gameOver}>
-        {#if gameOver}
-          <div class="game-result">
-            <h2>
-              {#if myTeam}
-                {roomState.gameState.result?.winner === myTeam ? 'You win!' : 'You lose!'}
-              {:else}
-                {roomState.gameState.result?.winner === 'team1' ? 'Team 1' : 'Team 2'} wins!
-              {/if}
-            </h2>
-            <p class="result-reason">{roomState.gameState.result?.reason}</p>
-            <div class="result-actions">
-              <button class="btn btn-primary" onclick={backToLobby}>Back to Lobby</button>
-              <button class="btn btn-secondary" onclick={requestBPGN}>Download BPGN</button>
-              <button class="btn btn-secondary" onclick={() => send({ type: 'get_analysis' })}>Analysis Board</button>
-            </div>
-          </div>
-        {/if}
-
         {#if reconnecting}
           <div class="disconnect-banner">Reconnecting...</div>
         {/if}
@@ -742,94 +746,110 @@
           <div class="spectating-banner">Spectating</div>
         {/if}
 
-        <div class="boards-container" class:spectating={isSpectating}>
-          <div class="board-side" class:my-board={myBoard === 'A'}>
-            <div class="board-col" class:wayback={waybackIndexA !== null}>
-              <BoardPanel
-                bind:this={boardPanelA}
-                fen={effectiveFenA}
-                orientation={orientationA}
-                turnColor={turnColorA}
-                dests={myBoard === 'A' && waybackIndexA === null ? myBoardDests : EMPTY_DESTS}
-                viewOnly={myBoard !== 'A' || !gameActive || waybackIndexA !== null}
-                check={false}
-                lastMove={waybackLastMoveA}
-                topReserve={orientationA === 'white' ? reserveABlack : reserveAWhite}
-                bottomReserve={orientationA === 'white' ? reserveAWhite : reserveABlack}
-                topColor={orientationA === 'white' ? 'black' : 'white'}
-                bottomColor={orientationA === 'white' ? 'white' : 'black'}
-                topClockMs={orientationA === 'white' ? clockBlackA : clockWhiteA}
-                bottomClockMs={orientationA === 'white' ? clockWhiteA : clockBlackA}
-                topClockRunning={orientationA === 'white' ? turnColorA === 'black' && gameActive : turnColorA === 'white' && gameActive}
-                bottomClockRunning={orientationA === 'white' ? turnColorA === 'white' && gameActive : turnColorA === 'black' && gameActive}
-                topPlayer={orientationA === 'white' ? playerName(Seat.BlackA) : playerName(Seat.WhiteA)}
-                bottomPlayer={orientationA === 'white' ? playerName(Seat.WhiteA) : playerName(Seat.BlackA)}
-                interactive={myBoard === 'A' && gameActive && waybackIndexA === null}
-                onmove={(orig, dest) => handleBoardMove('A', orig, dest)}
-                ondrop={(role, key) => handleDrop('A', role, key)}
-                validateDrop={(drop) => validatePredrop('A', drop)}
-                compact={myBoard !== null && myBoard !== 'A'}
-                alertLowTime={myBoard === 'A'}
-                initialTimeMs={roomState?.timeControl?.initialMs ?? 180000}
-                promotedSquares={waybackIndexA !== null ? EMPTY_PROMOTED : promotedA}
-                {stateVersion}
+        <div class="game-layout" class:spectating={isSpectating}>
+            <div class="board-side" class:my-board={myBoard === 'A'}>
+              <div class="board-col" class:wayback={waybackIndexA !== null}>
+                <BoardPanel
+                  bind:this={boardPanelA}
+                  fen={effectiveFenA}
+                  orientation={orientationA}
+                  turnColor={turnColorA}
+                  dests={myBoard === 'A' && waybackIndexA === null ? myBoardDests : EMPTY_DESTS}
+                  viewOnly={myBoard !== 'A' || !gameActive || waybackIndexA !== null}
+                  check={false}
+                  lastMove={waybackLastMoveA}
+                  topReserve={orientationA === 'white' ? reserveABlack : reserveAWhite}
+                  bottomReserve={orientationA === 'white' ? reserveAWhite : reserveABlack}
+                  topColor={orientationA === 'white' ? 'black' : 'white'}
+                  bottomColor={orientationA === 'white' ? 'white' : 'black'}
+                  topClockMs={orientationA === 'white' ? clockBlackA : clockWhiteA}
+                  bottomClockMs={orientationA === 'white' ? clockWhiteA : clockBlackA}
+                  topClockRunning={orientationA === 'white' ? turnColorA === 'black' && gameActive : turnColorA === 'white' && gameActive}
+                  bottomClockRunning={orientationA === 'white' ? turnColorA === 'white' && gameActive : turnColorA === 'black' && gameActive}
+                  topPlayer={orientationA === 'white' ? playerName(Seat.BlackA) : playerName(Seat.WhiteA)}
+                  bottomPlayer={orientationA === 'white' ? playerName(Seat.WhiteA) : playerName(Seat.BlackA)}
+                  interactive={myBoard === 'A' && gameActive && waybackIndexA === null}
+                  onmove={(orig, dest) => handleBoardMove('A', orig, dest)}
+                  ondrop={(role, key) => handleDrop('A', role, key)}
+                  validateDrop={(drop) => validatePredrop('A', drop)}
+                  compact={myBoard !== null && myBoard !== 'A'}
+                  alertLowTime={myBoard === 'A'}
+                  initialTimeMs={roomState?.timeControl?.initialMs ?? 180000}
+                  promotedSquares={waybackIndexA !== null ? EMPTY_PROMOTED : promotedA}
+                  {stateVersion}
+                />
+              </div>
+            </div>
+            <div class="board-side" class:my-board={myBoard === 'B'}>
+              <div class="board-col" class:wayback={waybackIndexB !== null}>
+                <BoardPanel
+                  bind:this={boardPanelB}
+                  fen={effectiveFenB}
+                  orientation={orientationB}
+                  turnColor={turnColorB}
+                  dests={myBoard === 'B' && waybackIndexB === null ? myBoardDests : EMPTY_DESTS}
+                  viewOnly={myBoard !== 'B' || !gameActive || waybackIndexB !== null}
+                  check={false}
+                  lastMove={waybackLastMoveB}
+                  topReserve={orientationB === 'white' ? reserveBBlack : reserveBWhite}
+                  bottomReserve={orientationB === 'white' ? reserveBWhite : reserveBBlack}
+                  topColor={orientationB === 'white' ? 'black' : 'white'}
+                  bottomColor={orientationB === 'white' ? 'white' : 'black'}
+                  topClockMs={orientationB === 'white' ? clockBlackB : clockWhiteB}
+                  bottomClockMs={orientationB === 'white' ? clockWhiteB : clockBlackB}
+                  topClockRunning={orientationB === 'white' ? turnColorB === 'black' && gameActive : turnColorB === 'white' && gameActive}
+                  bottomClockRunning={orientationB === 'white' ? turnColorB === 'white' && gameActive : turnColorB === 'black' && gameActive}
+                  topPlayer={orientationB === 'white' ? playerName(Seat.BlackB) : playerName(Seat.WhiteB)}
+                  bottomPlayer={orientationB === 'white' ? playerName(Seat.WhiteB) : playerName(Seat.BlackB)}
+                  interactive={myBoard === 'B' && gameActive && waybackIndexB === null}
+                  onmove={(orig, dest) => handleBoardMove('B', orig, dest)}
+                  ondrop={(role, key) => handleDrop('B', role, key)}
+                  validateDrop={(drop) => validatePredrop('B', drop)}
+                  compact={myBoard !== null && myBoard !== 'B'}
+                  alertLowTime={myBoard === 'B'}
+                  initialTimeMs={roomState?.timeControl?.initialMs ?? 180000}
+                  promotedSquares={waybackIndexB !== null ? EMPTY_PROMOTED : promotedB}
+                  {stateVersion}
+                />
+              </div>
+            </div>
+            <div class="move-lists-sidebar">
+              <MoveList
+                moves={movesA}
+                activeIndex={waybackIndexA}
+                onselect={(i) => { waybackIndexA = i; }}
+                boardLabel="Board A"
+              />
+              <MoveList
+                moves={movesB}
+                activeIndex={waybackIndexB}
+                onselect={(i) => { waybackIndexB = i; }}
+                boardLabel="Board B"
               />
             </div>
-            {#if gameActive && mySeat && myBoard !== 'A'}
-              {@render resignControls()}
-            {/if}
-            <MoveList
-              moves={movesA}
-              activeIndex={waybackIndexA}
-              onselect={(i) => { waybackIndexA = i; }}
-              compact={myBoard !== null && myBoard !== 'A'}
-              boardLabel="Board A"
-            />
-          </div>
-          <div class="board-side" class:my-board={myBoard === 'B'}>
-            <div class="board-col" class:wayback={waybackIndexB !== null}>
-              <BoardPanel
-                bind:this={boardPanelB}
-                fen={effectiveFenB}
-                orientation={orientationB}
-                turnColor={turnColorB}
-                dests={myBoard === 'B' && waybackIndexB === null ? myBoardDests : EMPTY_DESTS}
-                viewOnly={myBoard !== 'B' || !gameActive || waybackIndexB !== null}
-                check={false}
-                lastMove={waybackLastMoveB}
-                topReserve={orientationB === 'white' ? reserveBBlack : reserveBWhite}
-                bottomReserve={orientationB === 'white' ? reserveBWhite : reserveBBlack}
-                topColor={orientationB === 'white' ? 'black' : 'white'}
-                bottomColor={orientationB === 'white' ? 'white' : 'black'}
-                topClockMs={orientationB === 'white' ? clockBlackB : clockWhiteB}
-                bottomClockMs={orientationB === 'white' ? clockWhiteB : clockBlackB}
-                topClockRunning={orientationB === 'white' ? turnColorB === 'black' && gameActive : turnColorB === 'white' && gameActive}
-                bottomClockRunning={orientationB === 'white' ? turnColorB === 'white' && gameActive : turnColorB === 'black' && gameActive}
-                topPlayer={orientationB === 'white' ? playerName(Seat.BlackB) : playerName(Seat.WhiteB)}
-                bottomPlayer={orientationB === 'white' ? playerName(Seat.WhiteB) : playerName(Seat.BlackB)}
-                interactive={myBoard === 'B' && gameActive && waybackIndexB === null}
-                onmove={(orig, dest) => handleBoardMove('B', orig, dest)}
-                ondrop={(role, key) => handleDrop('B', role, key)}
-                validateDrop={(drop) => validatePredrop('B', drop)}
-                compact={myBoard !== null && myBoard !== 'B'}
-                alertLowTime={myBoard === 'B'}
-                initialTimeMs={roomState?.timeControl?.initialMs ?? 180000}
-                promotedSquares={waybackIndexB !== null ? EMPTY_PROMOTED : promotedB}
-                {stateVersion}
-              />
-            </div>
-            {#if gameActive && mySeat && myBoard !== 'B'}
-              {@render resignControls()}
-            {/if}
-            <MoveList
-              moves={movesB}
-              activeIndex={waybackIndexB}
-              onselect={(i) => { waybackIndexB = i; }}
-              compact={myBoard !== null && myBoard !== 'B'}
-              boardLabel="Board B"
-            />
-          </div>
         </div>
+
+        {#if gameActive && mySeat}
+          {@render resignControls()}
+        {/if}
+
+        {#if gameOver}
+          <div class="game-result-bar" class:win={myTeam && roomState.gameState.result?.winner === myTeam} class:loss={myTeam && roomState.gameState.result?.winner !== myTeam}>
+            <span class="result-text">
+              {#if myTeam}
+                {roomState.gameState.result?.winner === myTeam ? 'You win!' : 'You lose!'}
+              {:else}
+                {roomState.gameState.result?.winner === 'team1' ? 'Team 1' : 'Team 2'} wins!
+              {/if}
+              <span class="result-reason">{roomState.gameState.result?.reason}</span>
+            </span>
+            <div class="result-actions">
+              <button class="btn btn-primary btn-sm" onclick={backToLobby}>Back to Lobby</button>
+              <button class="btn btn-secondary btn-sm" onclick={requestBPGN}>BPGN</button>
+              <button class="btn btn-secondary btn-sm" onclick={openAnalysis}>Analysis</button>
+            </div>
+          </div>
+        {/if}
 
         {#if pendingPromotion}
           {@const promoColor = mySeat?.includes('white') ? 'white' as const : 'black' as const}
@@ -863,7 +883,7 @@
   }
 
   main.room {
-    max-width: 1200px;
+    max-width: 1400px;
     margin: 0 auto;
     padding: 16px;
   }
@@ -995,11 +1015,11 @@
   }
 
   /* Game view */
-  .boards-container {
+  .game-layout {
     display: flex;
     gap: 16px;
-    justify-content: center;
     align-items: flex-start;
+    justify-content: center;
   }
 
   .board-side {
@@ -1017,42 +1037,70 @@
     order: -1;
   }
 
+  .move-lists-sidebar {
+    flex: 0 0 340px;
+    display: flex;
+    flex-direction: row;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .move-lists-sidebar > :global(*) {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+
   .board-col.wayback {
     opacity: 0.7;
     filter: saturate(0.5);
   }
 
   /* Spectators see both boards equally */
-  .boards-container.spectating .board-side {
+  .game-layout.spectating .board-side {
     flex: 0 1 400px;
     max-width: 400px;
   }
 
-  .game-result {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 100;
-    text-align: center;
-    padding: 20px 32px;
+  .game-result-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 8px 16px;
     background: var(--surface, #1a1a2e);
-    border-radius: 12px;
+    border-radius: 8px;
     border: 1px solid var(--surface-2, #2a2a4a);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+    flex-wrap: wrap;
+  }
+
+  .game-result-bar.win {
+    border-color: #2d6a2d;
+    background: rgba(45, 106, 45, 0.15);
+  }
+
+  .game-result-bar.loss {
+    border-color: #6a2d2d;
+    background: rgba(106, 45, 45, 0.15);
+  }
+
+  .result-text {
+    font-weight: 700;
+    font-size: 1rem;
   }
 
   .result-reason {
     color: var(--text-muted);
-    margin: 8px 0;
+    font-weight: 400;
+    font-size: 0.85rem;
+    margin-left: 6px;
   }
 
   .result-actions {
     display: flex;
-    gap: 12px;
-    justify-content: center;
-    margin-top: 12px;
+    gap: 8px;
   }
+
 
   .resign-area {
     display: flex;
@@ -1176,9 +1224,29 @@
     background-position: center;
   }
 
+  @media (max-width: 1250px) {
+    .move-lists-sidebar {
+      flex: 0 0 220px;
+      flex-direction: column;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .game-layout {
+      flex-wrap: wrap;
+    }
+
+    .move-lists-sidebar {
+      flex: 0 0 100%;
+      flex-direction: row;
+      gap: 16px;
+      justify-content: center;
+    }
+  }
+
   /* Mobile */
   @media (max-width: 768px) {
-    .boards-container {
+    .game-layout {
       flex-direction: column;
       align-items: center;
     }
@@ -1192,6 +1260,10 @@
     .board-side:not(.my-board) {
       width: 180px;
       max-width: 180px;
+    }
+
+    .move-lists-sidebar {
+      flex-direction: column;
     }
 
     .seats {

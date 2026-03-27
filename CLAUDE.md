@@ -40,7 +40,7 @@ app/
 
 ### Board sync and drops
 
-- **`stateVersion` counter**: Incremented on every WebSocket message. Passed to Chessboard as a prop and read inside the `$effect` to force `cg.set()` even when the FEN hasn't changed. This is essential because `dragNewPiece` modifies chessground's internal state — if the server rejects a drop, the FEN-based effect wouldn't otherwise fire to reset the board.
+- **`stateVersion` counter**: The Chessboard `$effect` ONLY fires when `stateVersion` changes (all other prop reads are `untrack()`ed). Every consumer must pass a changing `stateVersion` — the room page increments it on each WS message, the analysis page passes `moveIndex`. If you change how the board syncs, verify both pages still work.
 - **Client-side drop validation**: `handleDrop` validates drops against `computeDropDests` (from `bridge.ts`) before sending to the server. Illegal drops (e.g. pawn on 1st/8th rank) increment `stateVersion` to reset the board and are never sent.
 - **`dragNewPiece` without `force`**: Reserve drags call `cg.dragNewPiece(piece, event)` without the `force` flag, so chessground applies its own basic validation (empty square, correct turn) before the app-level validation runs.
 - **Promotion picker**: When a pawn reaches the last rank, the move is held in `pendingPromotion` state and a picker overlay appears. The player chooses queen/knight/rook/bishop, then the move is sent. Cancelling the picker increments `stateVersion` to reset the board.
@@ -66,6 +66,8 @@ Bughouse is played without increment. The lobby only offers time-per-side. The `
 - **No dead code.** Don't comment out code "for later". Don't leave unused imports, variables, or functions. If it's not used, delete it.
 - **Minimize dependencies.** Don't add packages for things that are a few lines of code. The bughouse engine has zero dependencies by design.
 - **Never cause layout shifts during gameplay.** The board position on screen must never move, jump, or resize due to UI changes (game result banners, move lists growing, disconnect warnings, etc.). Use overlays (`position: fixed`) for popups, fixed-height containers for dynamic content, and never insert elements above or beside the board that would push it. Layout instability during a timed game is a dealbreaker.
+- **The board must always reflect the real-time game state.** No user interaction — clicking, dragging, holding a piece, setting a premove, dragging a reserve piece — should ever delay or block the board from updating with new moves. The player needs to see what's happening on the board at all times. If a piece is in the player's hand, it stays in their hand while the rest of the board updates underneath. This is as fundamental as layout stability.
+- **Shared components must work on all pages.** When changing `Chessboard.svelte`, `BoardPanel.svelte`, `MoveList.svelte`, or other shared components, verify the change works on both the room page (`room/+page.svelte`) and the analysis page (`analysis/+page.svelte`). These pages use the same components with different data flows. Visual styling (fonts, scrollbars, spacing) should also match between them.
 
 ## Building & Running
 

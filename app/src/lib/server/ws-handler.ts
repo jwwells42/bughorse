@@ -110,7 +110,7 @@ function seatForTurn(boardId: BoardId, color: Color): Seat {
 // ── Bot move evaluation ──
 
 const PIECE_VALUE: Record<string, number> = {
-  [PieceType.Pawn]: 1, [PieceType.Knight]: 3, [PieceType.Bishop]: 3,
+  [PieceType.Pawn]: 1, [PieceType.Knight]: 4, [PieceType.Bishop]: 3,
   [PieceType.Rook]: 5, [PieceType.Queen]: 9, [PieceType.King]: 0,
 };
 
