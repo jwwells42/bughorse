@@ -186,6 +186,12 @@
       </div>
     {/if}
   </div>
+
+  <footer class="site-footer">
+    <span>AGPL-3.0</span>
+    <span>&middot;</span>
+    <a href="https://github.com/jwwells42/bughorse" target="_blank" rel="noopener">Source</a>
+  </footer>
 </main>
 
 <style>
@@ -360,5 +366,23 @@
     color: #e94560;
     font-size: 0.85rem;
     margin: 0;
+  }
+
+  .site-footer {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 40px;
+    font-size: 0.75rem;
+    color: var(--text-muted, #888);
+  }
+
+  .site-footer a {
+    color: var(--text-muted, #888);
+    text-decoration: underline;
+  }
+
+  .site-footer a:hover {
+    color: var(--text, #eee);
   }
 </style>

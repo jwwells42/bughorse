@@ -16,10 +16,11 @@ app/
     lib/
       server/          WebSocket handler + room management (dev mode)
       components/      Svelte components (Chessboard, BoardPanel, Reserve, Clock, promotion picker)
-      game/            Client-side bridge (type conversion, legal dests, drop validation, piece images)
+      game/            Client-side bridge (type conversion, legal dests, drop validation, piece images, sample game)
     routes/
-      +page.svelte     Lobby (create/join room)
+      +page.svelte     Lobby (create/join room, sample game, BPGN import)
       room/+page.svelte  Game room (seat selection, boards, clocks, resign)
+      analysis/+page.svelte  Post-game analysis (replay, flip, keyboard nav)
   server.js            Production server (standalone Node, inlined room logic)
   vite.config.ts       Dev server with WebSocket plugin
 ```
@@ -44,6 +45,13 @@ app/
 - **Client-side drop validation**: `handleDrop` validates drops against `computeDropDests` (from `bridge.ts`) before sending to the server. Illegal drops (e.g. pawn on 1st/8th rank) increment `stateVersion` to reset the board and are never sent.
 - **`dragNewPiece` without `force`**: Reserve drags call `cg.dragNewPiece(piece, event)` without the `force` flag, so chessground applies its own basic validation (empty square, correct turn) before the app-level validation runs.
 - **Promotion picker**: When a pawn reaches the last rank, the move is held in `pendingPromotion` state and a picker overlay appears. The player chooses queen/knight/rook/bishop, then the move is sent. Cancelling the picker increments `stateVersion` to reset the board.
+
+### Analysis page
+
+- **Data source**: Reads `AnalysisData` from sessionStorage (set by room page after game ends) or parses BPGN on the fly via `?sample` query param.
+- **BPGN import**: `importBPGN()` in bughouse-core parses both our export format (`1A.`/`1A...`) and FICS format (lowercase `1a.`/`1b.` for black, multiple headers per line). The lobby has an Import BPGN panel and a Sample Game link (`/analysis?sample`).
+- **Keyboard navigation**: Left/Right = step, Up/Home = start, Down/End = end, F = flip boards.
+- **Board orientation**: Board A white-on-bottom (left), Board B black-on-bottom (right) by default. Flip reverses both.
 
 ### Room lifecycle
 
@@ -88,3 +96,7 @@ cd packages/bughouse-core && npm test    # unit tests for game engine
 ```
 
 Manual testing: open 4 browser tabs, create a room, join with the others, take seats, ready up, play.
+
+## License
+
+AGPL-3.0. The lobby footer links to the source repo per section 13 (network interaction requires offering source access).
